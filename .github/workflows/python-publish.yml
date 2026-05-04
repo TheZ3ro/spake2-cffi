@@ -66,12 +66,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-11
+          - os: macos-26-intel
             name: mac-cpython
             cibw:
               build: "cp*"
 
-          - os: macos-11
+          - os: macos-26
             name: mac-arm
             cibw:
               arch: universal2
