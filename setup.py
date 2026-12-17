@@ -11,8 +11,7 @@ src_dir = os.path.join(base_dir, "src")
 sys.path.insert(0, src_dir)
 
 setup(name="spake2-cffi",
-      py_modules=["spake2-c"],
-      cffi_modules=["src/spake2/build_spake2.py:ffibuilder"],
+      cffi_modules=["build_spake2.py:ffibuilder"],
       setup_requires=["cffi>=1.0.0"],
       install_requires=["cffi>=1.0.0"],
       )

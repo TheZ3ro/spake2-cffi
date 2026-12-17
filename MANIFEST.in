@@ -1,7 +1,10 @@
 include LICENSE
 include README.md
 
+include build_spake2.py
+
 recursive-include src/spake2 *.py
+recursive-include tests *.py
 graft cpp/spake2-c
 
 recursive-exclude .github *

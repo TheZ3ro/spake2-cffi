@@ -17,7 +17,9 @@
 #ifndef _SPAKE2_H
 #define _SPAKE2_H 1
 
-#include<stdlib.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +27,7 @@ extern "C" {
 
 #define SPAKE2_MAX_MSG_SIZE 32
 #define SPAKE2_MAX_KEY_SIZE 64
+#define SPAKE2_RANDOM_SIZE 64
 
 enum spake2_role_t {
   spake2_role_alice,
@@ -51,16 +54,32 @@ struct spake2_ctx_st {
   char disable_password_scalar_hack;
 };
 
+// SPAKE2_CTX_new makes a new context. It returns NULL if |my_role| is not a
+// valid role, if a name pointer is NULL, or if memory cannot be allocated.
 extern struct spake2_ctx_st *SPAKE2_CTX_new(enum spake2_role_t my_role,
 				    const uint8_t *my_name, size_t my_name_len,
 				    const uint8_t *their_name, size_t their_name_len);
 
+// SPAKE2_CTX_free erases the secrets in |ctx| and frees it.
 extern void SPAKE2_CTX_free(struct spake2_ctx_st *ctx);
 
+// SPAKE2_generate_msg makes the message for the peer. It returns 1 on success
+// and 0 on error.
+//
+// |random| must point to SPAKE2_RANDOM_SIZE (64) bytes from a
+// cryptographically secure random source (for example getrandom(),
+// arc4random_buf(), BCryptGenRandom() or /dev/urandom). Never use rand().
+// The private key is made from these bytes: if they can be guessed, the
+// password and the key can be found from the messages. Use new bytes for each
+// call and erase your copy after the call.
 extern int SPAKE2_generate_msg(struct spake2_ctx_st *ctx,
 				    uint8_t *out, size_t *out_len, size_t max_out_len,
-                    const uint8_t *password, size_t password_len);
+                    const uint8_t *password, size_t password_len,
+                    const uint8_t *random, size_t random_len);
 
+// SPAKE2_process_msg makes the shared key from the message of the peer. It
+// returns 1 on success and 0 on error (wrong state, wrong length, or a message
+// that is not a point on the curve). It prints nothing.
 extern int SPAKE2_process_msg(struct spake2_ctx_st *ctx,
 				    uint8_t *out_key, size_t *out_key_len,
                     size_t max_out_key_len, const uint8_t *their_msg,

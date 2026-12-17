@@ -15,10 +15,10 @@
  * CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#include <spake2/sha512.h>
 #include <spake2/spake2.h>
 
 #include "ed25519.h"
+#include "sha512.h"
 
 
 // Low-level intrinsic operations
@@ -160,7 +160,7 @@ static const uint8_t k25519SmallPrecomp[15 * 2 * 32] = {
     0x45, 0xc9, 0x8b, 0x17, 0x79, 0xe7, 0xc7, 0x90, 0x99, 0x3a, 0x18, 0x25,
 };
 
-void x25519_ge_scalarmult_small_precomp(
+static void x25519_ge_scalarmult_small_precomp(
     ge_p3 *h, const uint8_t a[32], const uint8_t precomp_table[15 * 2 * 32]) {
   // precomp_table is first expanded into matching |ge_precomp|
   // elements.
@@ -215,14 +215,14 @@ void x25519_ge_scalarmult_small_precomp(
 }
 
 
-void x25519_ge_scalarmult_base(ge_p3 *h, const uint8_t a[32]) {
+static void x25519_ge_scalarmult_base(ge_p3 *h, const uint8_t a[32]) {
   x25519_ge_scalarmult_small_precomp(h, a, k25519SmallPrecomp);
 }
 
 
 // r = scalar * A.
 // where a = a[0]+256*a[1]+...+256^31 a[31].
-void x25519_ge_scalarmult(ge_p2 *r, const uint8_t *scalar, const ge_p3 *A) {
+static void x25519_ge_scalarmult(ge_p2 *r, const uint8_t *scalar, const ge_p3 *A) {
   ge_p2 Ai_p2[8];
   ge_cached Ai[16];
   ge_p1p1 t;
@@ -284,7 +284,7 @@ void x25519_ge_scalarmult(ge_p2 *r, const uint8_t *scalar, const ge_p3 *A) {
 //   s[0]+256*s[1]+...+256^31*s[31] = s mod l
 //   where l = 2^252 + 27742317777372353535851937790883648493.
 //   Overwrites s in place.
-void x25519_sc_reduce(uint8_t s[64]) {
+static void x25519_sc_reduce(uint8_t s[64]) {
   int64_t s0 = 2097151 & load_3(s);
   int64_t s1 = 2097151 & (load_4(s + 2) >> 5);
   int64_t s2 = 2097151 & (load_3(s + 5) >> 2);
@@ -863,11 +863,15 @@ static const scalar kOrder = {{0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10}};
 
+// The three functions below use |bytes| (the number in little-endian order),
+// not |words|. Thus they give the same result on little-endian and big-endian
+// machines.
+
 // scalar_cmov copies |src| to |dest| if |mask| is all ones.
 static void scalar_cmov(scalar *dest, const scalar *src, uint32_t mask) {
-  for (size_t i = 0; i < 8; i++) {
-    dest->words[i] =
-        constant_time_select_w(mask, src->words[i], dest->words[i]);
+  for (size_t i = 0; i < 32; i++) {
+    dest->bytes[i] =
+        (uint8_t)constant_time_select_w(mask, src->bytes[i], dest->bytes[i]);
   }
 }
 
@@ -875,9 +879,9 @@ static void scalar_cmov(scalar *dest, const scalar *src, uint32_t mask) {
 static void scalar_double(scalar *s) {
   uint32_t carry = 0;
 
-  for (size_t i = 0; i < 8; i++) {
-    const uint32_t carry_out = s->words[i] >> 31;
-    s->words[i] = (s->words[i] << 1) | carry;
+  for (size_t i = 0; i < 32; i++) {
+    const uint32_t carry_out = s->bytes[i] >> 7;
+    s->bytes[i] = (uint8_t)((s->bytes[i] << 1) | carry);
     carry = carry_out;
   }
 }
@@ -886,30 +890,50 @@ static void scalar_double(scalar *s) {
 static void scalar_add(scalar *dest, const scalar *src) {
   uint32_t carry = 0;
 
-  for (size_t i = 0; i < 8; i++) {
-    uint64_t tmp = ((uint64_t)dest->words[i] + src->words[i]) + carry;
-    dest->words[i] = (uint32_t)tmp;
-    carry = (uint32_t)(tmp >> 32);
+  for (size_t i = 0; i < 32; i++) {
+    uint32_t tmp = ((uint32_t)dest->bytes[i] + src->bytes[i]) + carry;
+    dest->bytes[i] = (uint8_t)tmp;
+    carry = tmp >> 8;
   }
 }
 
 /** SPAKE2 **/
 
+// spake2_wipe sets |len| bytes at |p| to zero. The volatile pointer stops the
+// compiler from removing the writes.
+static void spake2_wipe(void *p, size_t len) {
+  volatile uint8_t *v = (volatile uint8_t *) p;
+  while (len--) {
+    *v++ = 0;
+  }
+}
+
 struct spake2_ctx_st *SPAKE2_CTX_new(enum spake2_role_t my_role,
                            const uint8_t *my_name, size_t my_name_len,
                            const uint8_t *their_name, size_t their_name_len) {
-  struct spake2_ctx_st *ctx = (struct spake2_ctx_st *) malloc(sizeof(struct spake2_ctx_st));
+  if (my_role != spake2_role_alice && my_role != spake2_role_bob) {
+    return NULL;
+  }
+  if (my_name == NULL || their_name == NULL) {
+    return NULL;
+  }
+
+  struct spake2_ctx_st *ctx = (struct spake2_ctx_st *) calloc(1, sizeof(struct spake2_ctx_st));
   if (ctx == NULL) {
     return NULL;
   }
-  memset(ctx, 0, sizeof(struct spake2_ctx_st));
   ctx->my_role = my_role;
-  ctx->my_name = (uint8_t *) malloc(sizeof(uint8_t) * my_name_len);
-  ctx->my_name_len = my_name_len;
+  // malloc(0) can return NULL, so always ask for one byte or more.
+  ctx->my_name = (uint8_t *) malloc(my_name_len ? my_name_len : 1);
+  ctx->their_name = (uint8_t *) malloc(their_name_len ? their_name_len : 1);
+  if (ctx->my_name == NULL || ctx->their_name == NULL) {
+    SPAKE2_CTX_free(ctx);
+    return NULL;
+  }
   memcpy(ctx->my_name, my_name, my_name_len);
-  ctx->their_name = (uint8_t *) malloc(sizeof(uint8_t) * their_name_len);
-  ctx->their_name_len = their_name_len;
+  ctx->my_name_len = my_name_len;
   memcpy(ctx->their_name, their_name, their_name_len);
+  ctx->their_name_len = their_name_len;
   return ctx;
 }
 
@@ -918,14 +942,27 @@ void SPAKE2_CTX_free(struct spake2_ctx_st *ctx) {
     return;
   }
 
-  free(ctx->my_name);
-  free(ctx->their_name);
+  if (ctx->my_name != NULL) {
+    spake2_wipe(ctx->my_name, ctx->my_name_len);
+    free(ctx->my_name);
+  }
+  if (ctx->their_name != NULL) {
+    spake2_wipe(ctx->their_name, ctx->their_name_len);
+    free(ctx->their_name);
+  }
+  // The context holds the private key and the password hash.
+  spake2_wipe(ctx, sizeof(struct spake2_ctx_st));
   free(ctx);
 }
 
 int SPAKE2_generate_msg(struct spake2_ctx_st *ctx, uint8_t *out, size_t *out_len,
                          size_t max_out_len, const uint8_t *password,
-                         size_t password_len) {
+                         size_t password_len, const uint8_t *random,
+                         size_t random_len) {
+  if (ctx == NULL || out == NULL || out_len == NULL) {
+    return 0;
+  }
+
   if (ctx->state != spake2_state_init) {
     return 0;
   }
@@ -934,10 +971,17 @@ int SPAKE2_generate_msg(struct spake2_ctx_st *ctx, uint8_t *out, size_t *out_len
     return 0;
   }
 
-  uint8_t private_tmp[64];
-  for (int i = 0; i < 64; ++i) {
-      private_tmp[i] = rand();
+  if (random == NULL || random_len != SPAKE2_RANDOM_SIZE) {
+    return 0;
   }
+
+  if (password == NULL && password_len != 0) {
+    return 0;
+  }
+
+  // The caller gives the random bytes. See the warning in spake2.h.
+  uint8_t private_tmp[SPAKE2_RANDOM_SIZE];
+  memcpy(private_tmp, random, sizeof(private_tmp));
 
   x25519_sc_reduce(private_tmp);
   // Multiply by the cofactor (eight) so that we'll clear it when operating on
@@ -951,9 +995,9 @@ int SPAKE2_generate_msg(struct spake2_ctx_st *ctx, uint8_t *out, size_t *out_len
   // mask = h(password) * <N or M>.
   uint8_t password_tmp[64];
   struct sha512_ctx sha;
-  __sha512_init_ctx(&sha);
-  __sha512_process_bytes(password, password_len, &sha);
-  __sha512_finish_ctx(&sha, password_tmp);
+  spake2_sha512_init(&sha);
+  spake2_sha512_update(&sha, password, password_len);
+  spake2_sha512_final(&sha, password_tmp);
   memcpy(ctx->password_hash, password_tmp, sizeof(ctx->password_hash));
   x25519_sc_reduce(password_tmp);
 
@@ -1027,6 +1071,15 @@ int SPAKE2_generate_msg(struct spake2_ctx_st *ctx, uint8_t *out, size_t *out_len
   *out_len = sizeof(ctx->my_msg);
   ctx->state = spake2_state_msg_generated;
 
+  // Erase the local copies of the secrets.
+  spake2_wipe(private_tmp, sizeof(private_tmp));
+  spake2_wipe(password_tmp, sizeof(password_tmp));
+  spake2_wipe(&password_scalar, sizeof(password_scalar));
+  spake2_wipe(&sha, sizeof(sha));
+  spake2_wipe(&P, sizeof(P));
+  spake2_wipe(&mask, sizeof(mask));
+  spake2_wipe(&mask_cached, sizeof(mask_cached));
+
   return 1;
 }
 
@@ -1040,21 +1093,24 @@ static void update_with_length_prefix(struct sha512_ctx *sha, const uint8_t *dat
     l >>= 8;
   }
 
-  __sha512_process_bytes(len_le, sizeof(len_le), sha);
-  __sha512_process_bytes(data, len, sha);
+  spake2_sha512_update(sha, len_le, sizeof(len_le));
+  spake2_sha512_update(sha, data, len);
 }
 
 int SPAKE2_process_msg(struct spake2_ctx_st *ctx, uint8_t *out_key, size_t *out_key_len,
                        size_t max_out_key_len, const uint8_t *their_msg,
                        size_t their_msg_len) {
+  if (ctx == NULL || out_key == NULL || out_key_len == NULL || their_msg == NULL) {
+    return 0;
+  }
+
   if (ctx->state != spake2_state_msg_generated || their_msg_len != 32) {
-    printf("Invalid state or message length.\n");
     return 0;
   }
 
   ge_p3 Qstar;
   if (!x25519_ge_frombytes_vartime(&Qstar, their_msg)) {
-    printf("Point received from peer was not on the curve.\n");
+    // Point received from peer was not on the curve.
     return 0;
   }
 
@@ -1080,7 +1136,7 @@ int SPAKE2_process_msg(struct spake2_ctx_st *ctx, uint8_t *out_key, size_t *out_
   x25519_ge_tobytes(dh_shared_encoded, &dh_shared);
 
   struct sha512_ctx sha;
-  __sha512_init_ctx(&sha);
+  spake2_sha512_init(&sha);
   if (ctx->my_role == spake2_role_alice) {
     update_with_length_prefix(&sha, ctx->my_name, ctx->my_name_len);
     update_with_length_prefix(&sha, ctx->their_name, ctx->their_name_len);
@@ -1096,7 +1152,7 @@ int SPAKE2_process_msg(struct spake2_ctx_st *ctx, uint8_t *out_key, size_t *out_
   update_with_length_prefix(&sha, ctx->password_hash, sizeof(ctx->password_hash));
 
   uint8_t key[64];
-  __sha512_finish_ctx(&sha, key);
+  spake2_sha512_final(&sha, key);
 
   size_t to_copy = max_out_key_len;
   if (to_copy > sizeof(key)) {
@@ -1105,6 +1161,16 @@ int SPAKE2_process_msg(struct spake2_ctx_st *ctx, uint8_t *out_key, size_t *out_
   memcpy(out_key, key, to_copy);
   *out_key_len = to_copy;
   ctx->state = spake2_state_key_generated;
+
+  // Erase the local copies of the secrets.
+  spake2_wipe(key, sizeof(key));
+  spake2_wipe(dh_shared_encoded, sizeof(dh_shared_encoded));
+  spake2_wipe(&dh_shared, sizeof(dh_shared));
+  spake2_wipe(&sha, sizeof(sha));
+  spake2_wipe(&peers_mask, sizeof(peers_mask));
+  spake2_wipe(&peers_mask_cached, sizeof(peers_mask_cached));
+  spake2_wipe(&Q_compl, sizeof(Q_compl));
+  spake2_wipe(&Q_ext, sizeof(Q_ext));
 
   return 1;
 }

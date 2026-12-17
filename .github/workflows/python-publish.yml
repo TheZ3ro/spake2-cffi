@@ -41,7 +41,7 @@ jobs:
           python -m pip install dist/*.gz
           cd .. # Can't import src directory
           python -c "import spake2, sys; print(spake2.__version__); sys.exit(not(spake2.__title__ == 'spake2-cffi'))"
-
+          python -m unittest discover -v -s "$GITHUB_WORKSPACE/tests"
 
       - name: Upload sdist archive on Github
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -61,7 +61,7 @@ jobs:
       CIBW_ARCHS_LINUX: "${{ matrix.cibw.arch || 'auto' }}"
       CIBW_ARCHS_MACOS: "${{ matrix.cibw.arch || 'auto' }}"
       CIBW_MANYLINUX_X86_64_IMAGE: "${{ matrix.cibw.manylinux_x86_64_image || '' }}"
-
+      CIBW_TEST_COMMAND: "python -m unittest discover -v -s {project}/tests"
 
     strategy:
       fail-fast: false

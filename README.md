@@ -1,6 +1,5 @@
 # SPAKE2 for Python
-
-Python3 FFI wrapper for a fork of [spake2-c](https://github.com/MuntashirAkon/spake2-c) by @[MuntashirAkon](https://github.com/MuntashirAkon).
+Python3 FFI wrapper for a fork of [spake2-c](https://github.com/MuntashirAkon/spake2-c) by @[MuntashirAkon](https://github.com/MuntashirAkon) implementing various security fixes. See the [list of changes](cpp/spake2-c/README.md).
 
 <!-- begin-short -->
 
@@ -12,15 +11,27 @@ Python3 FFI wrapper for a fork of [spake2-c](https://github.com/MuntashirAkon/sp
 
 
 ```pycon
->>> from spake2 import Spake2
+>>> from spake2 import Spake2_Alice
 >>> alice = Spake2_Alice(b'alice name', b'bob name')
->>> message = alice.generate_message(b'password')
-... # exchange messages with bob
+>>> message = alice.generate_msg(b'password')
+... # send message to bob, receive bob_message
 >>> shared_key = alice.process_msg(bob_message)
->>> print(shared_key)
-b'5c12af40e2bf2e30ac637652cdfc4f6367ed82542ec7640906532a1cd3e71e6bd74f76432d9ce3eb8d50c8c016fa88b3434fe84b878d1f67c01fa9f9d01db63c'
+>>> print(shared_key.hex())
+5c12af40e2bf2e30ac637652cdfc4f6367ed82542ec7640906532a1cd3e71e6bd74f76432d9ce3eb8d50c8c016fa88b3434fe84b878d1f67c01fa9f9d01db63c
 ```
+
+Bob does the same with `Spake2_Bob(b'bob name', b'alice name')`.
+
 <!-- end-short -->
+
+## Tests
+
+```sh
+python -m pip install .
+python -m unittest discover -v -s tests
+```
+
+The tests compare the library with known answers and with a second toy implementation of the protocol in pure Python ([`tests/reference_spake2.py`](tests/reference_spake2.py)).
 
 ## Licenses
 

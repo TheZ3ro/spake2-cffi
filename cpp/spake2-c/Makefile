@@ -23,7 +23,7 @@ ifeq ($(PREFIX),)
     PREFIX := /usr/local
 endif
 
-build: spake2.c sha512.c ed25519.h curve25519_32.h
+build: spake2.c sha512.c sha512.h ed25519.h curve25519_32.h
 	$(CC) -c -fPIC -Wall -O3 -Iinclude/ sha512.c spake2.c
 	$(CC) $(lib_cflags) -o $(lib_name) sha512.o spake2.o
 
@@ -33,7 +33,9 @@ install: build
 	install -d $(DESTDIR)$(PREFIX)/include/spake2
 	install -m 644 include/spake2/* $(DESTDIR)$(PREFIX)/include/spake2
 
-test: test.c build
+test: test.c test_sha512.c build
+	$(CC) -o test_sha512 test_sha512.c sha512.c
+	./test_sha512
 	$(CC) -o test -Iinclude/ -L. -lspake2 test.c
 	./test
 
@@ -42,4 +44,4 @@ test: test.c build
 clean:
 	rm -f libspake2.so libspake2.dylib spake2.dll
 	rm -f *.o
-	rm -f test
+	rm -f test test_sha512
