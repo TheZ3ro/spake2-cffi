@@ -22,8 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The oldest Python version that the package supports.
           - os: ubuntu-latest
-            python: "3.9"
+            python: "3.10"
           - os: ubuntu-latest
             python: "3.13"
           - os: macos-latest
